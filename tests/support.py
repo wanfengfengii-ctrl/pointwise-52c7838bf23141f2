@@ -75,6 +75,20 @@ class Browser:
     def submit(self, form: Form, **changes: object) -> Reply:
         return self.request(form.route, {**form.fields, **changes})
 
+    def upload(self, route: str, data: bytes, *, field: str = 'audio',
+               filename: str = 'excerpt.wav', content_type: str = 'audio/wav') -> Reply:
+        boundary = '----guiqiao-trace-boundary-7f3a91'
+        body = (
+            f'--{boundary}\r\n'
+            f'Content-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
+            f'Content-Type: {content_type}\r\n\r\n'
+        ).encode('latin-1') + data + f'\r\n--{boundary}--\r\n'.encode('latin-1')
+        with closing(HTTPConnection('127.0.0.1', self.port, timeout=10)) as client:
+            client.request('POST', route, body,
+                           {'Content-Type': f'multipart/form-data; boundary={boundary}'})
+            response = client.getresponse()
+            return Reply(response.status, dict(response.getheaders()), response.read())
+
     def data(self, route: str) -> dict:
         reply = self.request(route)
         if reply.status != 200:

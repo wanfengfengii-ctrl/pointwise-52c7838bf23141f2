@@ -10,6 +10,8 @@ from edit.store import initialize_edit_schema
 from publish.store import initialize_publish_schema
 from sources.store import initialize_source_schema
 from web.edit_forms import form_integer
+from web.multipart import MultipartError
+from web.trace_forms import handle_trace_freeze, handle_trace_get, handle_trace_upload
 from web.workspace import (
     Response, _status, error_page, handle_create, handle_edit, handle_freeze,
     handle_intake, handle_mute, handle_playback, handle_preview_data, handle_receipt,
@@ -40,9 +42,14 @@ def _fields(encoded: str) -> dict[str, str]:
     return {key: values[0] for key, values in parsed.items()}
 
 
-def _dispatch_get(db: sqlite3.Connection, path: str, query: dict[str, str]) -> Response:
+def _dispatch_get(
+    db: sqlite3.Connection, path: str, query: dict[str, str],
+    *, content_type: str = '', raw_body: bytes = b'',
+) -> Response:
     if path == '/':
         return render_home(db)
+    if path == '/trace':
+        return handle_trace_get()
     if path == '/recordings':
         return handle_recording(db, query.get('recording_id', ''))
     if path == '/receipts':
@@ -60,13 +67,19 @@ def _dispatch_get(db: sqlite3.Connection, path: str, query: dict[str, str]) -> R
     return error_page('无此入口', 404)
 
 
-def _dispatch_post(db: sqlite3.Connection, path: str, fields: dict[str, str]) -> Response:
+def _dispatch_post(
+    db: sqlite3.Connection, path: str, fields: dict[str, str],
+    *, content_type: str = '', raw_body: bytes = b'',
+) -> Response:
     if path == '/recordings':
         return handle_intake(db, fields)
     if path == '/drafts':
         return handle_create(db, fields)
+    if path == '/trace':
+        return handle_trace_upload(content_type, raw_body, db)
     draft = DRAFT_ROUTE.fullmatch(path)
-    handlers = {'edit': handle_edit, 'mute': handle_mute, 'review': handle_review, 'freeze': handle_freeze}
+    handlers = {'edit': handle_edit, 'mute': handle_mute, 'review': handle_review,
+                'freeze': handle_freeze, 'tracefreeze': handle_trace_freeze}
     if draft and draft[2] in handlers:
         draft_id = form_integer(draft[1], '稿号', identifier=True)
         return handlers[draft[2]](db, draft_id, fields)
@@ -94,6 +107,15 @@ def create_server(
                 raise ValueError('表单未完整送达')
             return _fields(body.decode('utf-8'))
 
+        def _upload(self) -> bytes:
+            length = form_integer(self.headers.get('Content-Length', ''), '表单长度')
+            if length > 16 * 1024 * 1024:
+                raise MultipartError('来件过大')
+            body = self.rfile.read(length)
+            if len(body) != length:
+                raise MultipartError('表单未完整送达')
+            return body
+
         def _respond(self, response: Response) -> None:
             self.send_response(response.status)
             self.send_header('Content-Type', response.content_type)
@@ -107,10 +129,23 @@ def create_server(
         def _serve(self, post: bool) -> None:
             try:
                 target = urlsplit(self.path)
-                fields = self._form() if post else _fields(target.query)
+                if post:
+                    if target.path == '/trace':
+                        fields: dict[str, str] = {}
+                        raw_body = self._upload()
+                        content_type = self.headers.get('Content-Type', '')
+                    else:
+                        fields = self._form()
+                        raw_body = b''
+                        content_type = ''
+                else:
+                    fields = _fields(target.query)
+                    raw_body = b''
+                    content_type = ''
                 dispatch = _dispatch_post if post else _dispatch_get
                 with closing(connect_workspace(path)) as db:
-                    response = dispatch(db, target.path, fields)
+                    response = dispatch(db, target.path, fields,
+                                        content_type=content_type, raw_body=raw_body)
             except (LookupError, ValueError) as error:
                 response = error_page(str(error), _status(error))
             except sqlite3.Error:

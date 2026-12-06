@@ -135,7 +135,9 @@ def render_home(
         <h2>领取固定试听件</h2>
         <form id="pickup" method="get" action="/receipts">
           <label>领取号 <input name="receipt" placeholder="F000001" required></label><button>领取</button>
-        </form>''', status)
+        </form>
+        <h2>展位来件回查</h2>
+        <p><a id="trace-entry" href="/trace">打开来件回查，上传展位裁段 WAV</a></p>''', status)
 
 
 def _intake_excerpts(text: str) -> tuple[NamedExcerpt, ...]:
@@ -184,6 +186,10 @@ def _review_controls(draft_id: int, revision: int, reviewed: bool) -> str:
       </form>
       <form id="freeze" method="post" action="{url}/freeze">
         <input type="hidden" name="revision" value="{revision}"><button>冻结本版</button>
+      </form>
+      <form id="tracefreeze" method="post" action="{url}/tracefreeze">
+        <input type="hidden" name="revision" value="{revision}">
+        <button>可回查发行本版</button>
       </form></section>'''
 
 
